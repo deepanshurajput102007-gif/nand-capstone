@@ -1,0 +1,78 @@
+// This file is part of www.nand2tetris.org
+// and the book "The Elements of Computing Systems"
+// by Nisan and Schocken, MIT Press.
+// File name: capstone/CPU.hdl
+
+/**
+ * The Hack Central Processing unit (CPU).
+ * Parses the binary code in the instruction input and executes it according to the
+ * Hack machine language specification. In the case of a C-instruction, computes the
+ * function specified by the instruction. If the instruction specifies to read a memory
+ * value, the inM input is expected to contain this value. If the instruction specifies
+ * to write a value to the memory, the outM output is set to this value, the addressM
+ * output is set to the address of the targeted memory location, and the writeM output
+ * is asserted (when writeM == 0, any value may appear in outM).
+ * If the reset input is 0, computes the address of the next instruction and sets the
+ * pc output to that value. If the reset input is 1, sets pc to 0.
+ * Note: The outM and writeM outputs are combinational: they are affected by the
+ * instruction's execution during the current cycle. The addressM and pc outputs are
+ * clocked: although they are affected by the instruction's execution, they commit to
+ * their new values only in the next cycle.
+ */
+CHIP CPU {
+
+    IN  inM[16],         // M value input  (M = contents of RAM[A])
+        instruction[16], // Instruction for execution
+        reset;           // Signals whether to re-start the current
+                         // program (reset==1) or continue executing
+                         // the current program (reset==0).
+
+    OUT outM[16],        // M value output
+        writeM,          // Write to M?
+        addressM[15],    // Address in data memory (of M)
+        pc[15];          // address of next instruction
+
+    PARTS:
+    // Decode instruction type: A-instruction (op=0) vs C-instruction (op=1)
+    Not(in=instruction[15], out=isAInst);
+
+    // Select A-register input: instruction value for A-inst, ALU output for C-inst
+    Mux16(a=instruction, b=aluOut, sel=instruction[15], out=aIn);
+
+    // Load A-register on A-instruction or C-instruction with d1 (instruction[5])
+    And(a=instruction[15], b=instruction[5], out=cLoadA);
+    Or(a=isAInst, b=cLoadA, out=loadA);
+    ARegister(in=aIn, load=loadA, out=aOut, out[0..14]=addressM);
+
+    // Load D-register on C-instruction with d2 (instruction[4])
+    And(a=instruction[15], b=instruction[4], out=loadD);
+    DRegister(in=aluOut, load=loadD, out=dOut);
+
+    // Select ALU y input: A-register (a=0) or Memory inM (a=1)
+    Mux16(a=aOut, b=inM, sel=instruction[12], out=yIn);
+
+    // ALU executes C-instruction comp bits c1..c6 (instruction[11..6])
+    ALU(x=dOut, y=yIn,
+        zx=instruction[11], nx=instruction[10],
+        zy=instruction[9],  ny=instruction[8],
+        f=instruction[7],   no=instruction[6],
+        out=aluOut, out=outM, zr=zr, ng=ng);
+
+    // Write to Memory on C-instruction with d3 (instruction[3])
+    And(a=instruction[15], b=instruction[3], out=writeM);
+
+    // Jump condition evaluation for C-instruction j1..j3 (instruction[2..0])
+    Or(a=zr, b=ng, out=notPos);
+    Not(in=notPos, out=pos);
+
+    And(a=instruction[2], b=ng, out=jlt);
+    And(a=instruction[1], b=zr, out=jeq);
+    And(a=instruction[0], b=pos, out=jgt);
+
+    Or(a=jlt, b=jeq, out=jle);
+    Or(a=jle, b=jgt, out=jumpCond);
+    And(a=instruction[15], b=jumpCond, out=pcLoad);
+
+    // Program Counter: reset > jump (load) > increment
+    PC(in=aOut, load=pcLoad, inc=true, reset=reset, out[0..14]=pc);
+}
